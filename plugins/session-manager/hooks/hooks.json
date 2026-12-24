@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}\"/scripts/session_manager.py", "timeout": 15 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Write|Edit|NotebookEdit|Bash|PowerShell|Agent|Task|WebFetch|WebSearch",
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}\"/scripts/session_manager.py", "timeout": 15 }] }
+    ],
+    "PostToolBatch": [
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}\"/scripts/session_manager.py", "timeout": 90 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}\"/scripts/session_manager.py", "timeout": 90 }] }
+    ]
+  }
+}
