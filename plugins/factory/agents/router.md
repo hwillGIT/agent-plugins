@@ -28,7 +28,7 @@ Run `T next`. For each listed ticket: `T status <id> running`, then spawn one `w
 4. Decision recorded → `T resolve <id> --decision D-0xx` when it was an open question in rd.md, and resume the worker with "Decided: D-0xx — <decided>, because <why>". `escalate` → `T status <id> blocked --why "<the question>"`, one message to the person with the question, the positions in two lines each, and what the panel could not settle.
 
 **Worker says `ready`:**
-1. `T gate <id>` (deterministic: checks.sh and the owns diff). FAIL → return the gate output to the same worker, once; a second FAIL blocks the ticket (`T status <id> blocked --why "gate: <first failing line>"`).
+1. `T gate <id>` (deterministic: checks.sh, the owns diff and the locked tests). FAIL → return the gate output to the same worker, once; a second FAIL blocks the ticket (`T status <id> blocked --why "gate: <first failing line>"`).
 2. PASS → spawn the `checker`. `returned` → the item numbers go back to the same worker, once; a second return blocks.
 3. `accepted` → for each name in the ticket's `reviews`, spawn a `reviewer` with that surface, in parallel, except `security`, which runs after the others on the final diff. Each votes with `T vote`. A `changes` vote goes to the worker as a labelled fix (`<id>: fix(<surface>): …`), then that reviewer votes again, once.
 4. `T verdict <id>`: approve → spawn the `merger`. changes → back to the worker once more, then block. escalate → high-risk dissent: spawn the arbiter with the votes and the diff for medium risk; for high risk, block and tell the person.

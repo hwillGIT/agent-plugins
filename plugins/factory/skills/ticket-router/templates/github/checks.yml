@@ -1,0 +1,52 @@
+# Runs tickets/checks.sh on every pull request. Written by "/factory setup --github". Needs no secret.
+# To make it block a merge, a person marks "factory checks" as required in the branch rules on GitHub.
+# checks.sh comes from the base branch, so a pull request cannot edit its own check. A pull request can still
+# edit this workflow and the project's own scripts (package.json): review those, or protect them with CODEOWNERS.
+name: factory checks
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: factory-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: factory checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      # Fit these to the project: versions, services, other languages. Node packages are installed by checks.sh.
+      - uses: actions/setup-node@v4
+        if: hashFiles('package.json') != ''
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        if: hashFiles('pyproject.toml', 'requirements.txt') != ''
+        with: { python-version: "3.12" }
+      - name: Install the Python project and the tools it configures
+        if: hashFiles('pyproject.toml', 'requirements.txt') != ''
+        run: |
+          for f in requirements.txt requirements-dev.txt; do if [ -f "$f" ]; then pip install -r "$f"; fi; done
+          if grep -qs '^\[build-system\]' pyproject.toml; then pip install -e .; fi
+          for tool in ruff mypy pytest; do
+            if ls "$tool.ini" ".$tool.ini" "$tool.toml" ".$tool.toml" 2>/dev/null | grep -q . \
+              || grep -qs "$tool" pyproject.toml setup.cfg tox.ini requirements*.txt; then
+              command -v "$tool" >/dev/null || pip install "$tool"
+            fi
+          done
+      - name: Run tickets/checks.sh from the base branch
+        run: |
+          base="origin/$GITHUB_BASE_REF"; checks="$RUNNER_TEMP/checks.sh"
+          if git cat-file -e "$base:tickets/checks.sh" 2>/dev/null; then
+            git show "$base:tickets/checks.sh" > "$checks"
+          elif [ -f tickets/checks.sh ]; then
+            echo "::warning::$GITHUB_BASE_REF has no tickets/checks.sh yet; using this pull request's copy"
+            cp tickets/checks.sh "$checks"
+          else
+            echo "::error::no tickets/checks.sh to run"; exit 1
+          fi
+          FACTORY_BRANCH="$base" bash "$checks"

@@ -18,13 +18,14 @@ interleave a check with a write.
               [--mode solo|team] [--depends T-001,T-002] [--risk low|medium|high] [--feature F-001]
               [--reviews quality,security]
   show T-003 | validate [T-003] | ready T-003 | next | board
+                                              (ready also locks the tests on branch spec/T-003, when there is one)
   status T-003 <draft|ready|running|review|done|blocked> [--why "..."]   (--why required for blocked)
   precedent "words to match"                  decisions that may already answer a question, a person's first
   decide T-003 --question "..." --decided "..." --why "..." --by council|arbiter|worker|person|escalated
          [--options "a | b"] [--level trivial|standard|high] [--precedent "D-003 (followed)"] [--dissent "..."]
          [--reversible yes|no] [--overrides D-014]            prints the new D- id
   resolve T-003 --decision D-014 (--number N | --all)   clear open question(s); record the decision in Context
-  gate T-003 [--worktree path]                checks.sh from the integration branch + the owns check; evidence/gate.txt
+  gate T-003 [--worktree path]                checks.sh from the integration branch + the owns check + the locked tests; evidence/gate.txt
   vote T-003 --role security --vote approve|changes --why "..."
   verdict T-003                               approve | changes | escalate, from gate, checker, votes, CONFIG.md
   rework F-001|T-003 --note "..." [--overrides D-014] [--owns ...] [--risk ...] [--kind ...]
@@ -591,13 +592,16 @@ def cmd_status(a):
         word, why = compute_verdict(a.id, allt)
         if word != "approve": fail(f"{a.id} cannot be done: {why}")
     if a.status == "blocked" and not a.why: fail("blocked needs --why: the question or failure a person must see")
+    commit, files = lock_spec(a.id, c["branch"]) if a.status == "ready" or (a.status == "running" and not t.get("spec_commit")) else (None, [])
     body = t["_body"]
     if a.status == "blocked": body = replace_section(body, "Blocked", ((section(body, "Blocked") or "").strip() + f"\n- {now()}: {one_line(a.why, '--why')}").strip())
     fm, _ = split_frontmatter(t["_text"])
-    save_record(t, set_frontmatter_value(join_frontmatter(fm, body), "status", a.status))
+    text = set_frontmatter_value(join_frontmatter(fm, body), "status", a.status)
+    if commit: text = set_frontmatter_value(text, "spec_commit", commit); note(a.id, f"tests locked at {commit[:8]}: {', '.join(files)}")
+    save_record(t, text)
     note(a.id, f"status -> {a.status}" + (f": {a.why}" if a.why else ""))
     if t.get("feature"): feature_rollup(t["feature"], load_all())
-    print(f"{a.id}: {a.status}")
+    print(f"{a.id}: {a.status}" + (f"; tests locked at {commit[:8]}: {', '.join(files)}" if commit else ""))
 
 
 def cmd_next(a):
@@ -727,6 +731,44 @@ def cmd_resolve(a):
 
 # ---------------------------------------------------------------- commands: gate, votes, verdict
 
+def git(args, cwd=None):
+    return subprocess.run(["git", *args], cwd=cwd or MAIN, capture_output=True, text=True)
+
+
+def spec_files(commit, branch, cwd=None):
+    """The files a spec commit added or changed since it left the integration branch; None when git cannot say."""
+    base = git(["merge-base", branch, commit], cwd)
+    if base.returncode != 0: return None
+    r = git(["diff", "--name-only", "--no-renames", "-z", base.stdout.strip(), commit], cwd)
+    return [f for f in r.stdout.split("\0") if f and not under(f, "tickets")] if r.returncode == 0 else None
+
+
+def lock_spec(tid, branch):
+    """The commit at the tip of spec/<id>, whose tests the gate then holds the ticket to; None without that branch."""
+    r = git(["rev-parse", "--verify", "-q", f"refs/heads/spec/{tid}^{{commit}}"])
+    if r.returncode != 0: return None, []
+    commit = r.stdout.strip(); files = spec_files(commit, branch)
+    if files is None: fail(f"cannot compare spec/{tid} with {branch}; create {branch} first")
+    if not files: fail(f"spec/{tid} adds no tests to {branch}; commit the failing tests there, or delete the branch")
+    return commit, files
+
+
+def check_spec(t, tid, branch, cwd):
+    """One line for the gate, and whether it passes: every locked test must be the same at HEAD as at the locked commit."""
+    commit = t.get("spec_commit")
+    if not commit:
+        if git(["rev-parse", "--verify", "-q", f"refs/heads/spec/{tid}"]).returncode == 0:
+            return f"FAIL: spec/{tid} exists but its tests are not locked; the router sets {tid} to blocked, then runs tickets.py ready {tid}", False
+        return f"locked tests: none (no branch spec/{tid})", True
+    files = spec_files(commit, branch, cwd)
+    if not files: return f"FAIL: cannot read the tests locked at {commit[:8]}", False
+    r = git(["--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z", commit, "HEAD", "--", *files], cwd)
+    if r.returncode != 0: return f"FAIL: could not compare the locked tests: {r.stderr.strip()}", False
+    changed = [f for f in r.stdout.split("\0") if f]
+    if changed: return f"FAIL: tests locked at {commit[:8]} were changed or removed: {', '.join(changed)}", False
+    return f"locked tests: {len(files)} file(s) unchanged since {commit[:8]}", True
+
+
 def worktree_for(tid):
     r = sh(["git", "worktree", "list", "--porcelain"], check=False)
     for block in r.stdout.strip().split("\n\n"):
@@ -767,6 +809,7 @@ def cmd_gate(a):
         os.remove(checks)
     else:
         line = f"FAIL: no tickets/checks.sh on {c['branch']}; the gate has nothing to run (tickets.py init writes one; fit it to the project and commit it)"; out.append(line); shown.append(line); ok = False
+    line, same = check_spec(allt[a.id], a.id, c["branch"], d); out += ["", line]; shown.append(line); ok = ok and same
     owns = allt[a.id].get("owns", [])
     r = subprocess.run(["git", "diff", "--name-only", f"{c['branch']}...HEAD"], cwd=d, capture_output=True, text=True)
     if r.returncode == 0:
@@ -1139,14 +1182,14 @@ def main():
     s = sub.add_parser("new", help="create a draft ticket; prints its id"); s.add_argument("title"); s.add_argument("--owns", required=True, help="comma-separated paths the work may change"); s.add_argument("--deliverable", required=True, help="the output a reader opens"); s.add_argument("--kind", default="code", choices=KINDS); s.add_argument("--mode", default="solo", choices=["solo", "team"]); s.add_argument("--depends", default="", help="comma-separated ticket ids"); s.add_argument("--risk", default="low", choices=RISKS); s.add_argument("--feature", default=""); s.add_argument("--reviews", default="", help=f"comma-separated from {SURFACES}"); s.set_defaults(f=cmd_new)
     s = sub.add_parser("show", help="print a ticket's rd.md and notes"); s.add_argument("id"); s.set_defaults(f=cmd_show)
     s = sub.add_parser("validate", help="problems that keep tickets from ready; exit 2 if any"); s.add_argument("id", nargs="?"); s.set_defaults(f=cmd_validate)
-    s = sub.add_parser("ready", help="validate, then set status ready"); s.add_argument("id"); s.set_defaults(f=lambda a: cmd_status(argparse.Namespace(id=a.id, status="ready", why="")))
+    s = sub.add_parser("ready", help="validate, lock the tests on spec/<id>, then set status ready"); s.add_argument("id"); s.set_defaults(f=lambda a: cmd_status(argparse.Namespace(id=a.id, status="ready", why="")))
     s = sub.add_parser("status", help="change a ticket's status, with the rules for ready, running, done and blocked"); s.add_argument("id"); s.add_argument("status", choices=STATUSES); s.add_argument("--why", default="", help="required for blocked: what a person must see"); s.set_defaults(f=cmd_status)
     sub.add_parser("next", help="tickets that can start now").set_defaults(f=cmd_next)
     sub.add_parser("board", help="rewrite tickets/BOARD.md").set_defaults(f=lambda a: print("board rewritten"))
     s = sub.add_parser("precedent", help="decisions that may already answer a question"); s.add_argument("words"); s.set_defaults(f=cmd_precedent)
     s = sub.add_parser("decide", help="append a decision to the ledger; prints its id"); s.add_argument("id", help="ticket or feature id"); s.add_argument("--question", required=True); s.add_argument("--decided", required=True); s.add_argument("--why", required=True); s.add_argument("--by", required=True, choices=DECIDERS); s.add_argument("--options", default="", help='"a | b | c"'); s.add_argument("--level", default="standard", choices=["trivial", "standard", "high"]); s.add_argument("--precedent", default="", help='"D-003 (followed)"'); s.add_argument("--dissent", default=""); s.add_argument("--reversible", default="yes", choices=["yes", "no"]); s.add_argument("--overrides", default="", help="the D- id this decision overturns"); s.set_defaults(f=cmd_decide)
     s = sub.add_parser("resolve", help="clear an open question with a recorded decision"); s.add_argument("id"); s.add_argument("--decision", required=True); s.add_argument("--number", type=int, default=0, help="which open question, 1-based"); s.add_argument("--all", action="store_true"); s.set_defaults(f=cmd_resolve)
-    s = sub.add_parser("gate", help="run checks.sh (from the integration branch) and the owns check in the ticket's worktree; exit 2 on FAIL"); s.add_argument("id"); s.add_argument("--worktree", default="", help="path; found from git worktree list when omitted"); s.set_defaults(f=cmd_gate)
+    s = sub.add_parser("gate", help="run checks.sh (from the integration branch), the owns check and the locked tests in the ticket's worktree; exit 2 on FAIL"); s.add_argument("id"); s.add_argument("--worktree", default="", help="path; found from git worktree list when omitted"); s.set_defaults(f=cmd_gate)
     s = sub.add_parser("vote", help="record a reviewer's vote in eval.md"); s.add_argument("id"); s.add_argument("--role", required=True, help="one of the ticket's reviews, or arbiter"); s.add_argument("--vote", required=True, choices=["approve", "changes"]); s.add_argument("--why", required=True); s.set_defaults(f=cmd_vote)
     s = sub.add_parser("verdict", help="approve (0) | changes (2) | escalate (3)"); s.add_argument("id"); s.set_defaults(f=cmd_verdict)
     s = sub.add_parser("rework", help="a new ticket carrying a person's note; overrides a decision"); s.add_argument("id", help="F- or T- id"); s.add_argument("--note", required=True, help="the person's words, verbatim"); s.add_argument("--overrides", default="", help="the D- id the note overturns"); s.add_argument("--owns", default=""); s.add_argument("--risk", default="", choices=[""] + RISKS); s.add_argument("--kind", default="", choices=[""] + KINDS); s.set_defaults(f=cmd_rework)

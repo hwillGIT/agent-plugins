@@ -15,16 +15,21 @@ if [ -f package.json ]; then
 fi
 
 if [ -f pyproject.toml ] || [ -f requirements.txt ]; then
-  command -v ruff   >/dev/null && { say "ruff";   ruff check .; }
-  command -v mypy   >/dev/null && [ -f mypy.ini -o -f pyproject.toml ] && { say "mypy"; mypy . || true; }
-  command -v pytest >/dev/null && { say "pytest"; pytest -q; }
+  if command -v ruff >/dev/null; then say "ruff"; ruff check .; else say "ruff skipped: not installed"; fi
+  # Type errors fail the gate. mypy runs only in a project that configures it, and then it must be installed.
+  if [ -f mypy.ini ] || [ -f .mypy.ini ] || grep -qs '^\[tool\.mypy\]' pyproject.toml || grep -qs '^\[mypy\]' setup.cfg; then
+    say "mypy"
+    command -v mypy >/dev/null || { echo "mypy is configured but not installed"; exit 1; }
+    mypy .
+  fi
+  if command -v pytest >/dev/null; then say "pytest"; pytest -q; else say "pytest skipped: not installed"; fi
 fi
 
 if [ -f justfile ] && command -v just >/dev/null; then
   just --list 2>/dev/null | grep -q '^ *check' && { say "just check"; just check; }
 fi
 
-if [ -f go.mod ];     then say "go";    go vet ./... && go test ./...; fi
+if [ -f go.mod ];     then say "go";    go vet ./...; go test ./...; fi
 if [ -f Cargo.toml ]; then say "cargo"; cargo test --quiet; fi
 
 say "secrets"

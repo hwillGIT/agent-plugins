@@ -5,7 +5,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T="python3 $HERE/plugins/factory/skills/ticket-router/scripts/tickets.py"
 G="python3 $HERE/plugins/factory/scripts/guard.py"
-S=$(mktemp -d); trap 'rm -rf "$S" "$S-wt"' EXIT
+S=$(mktemp -d); trap 'rm -rf "$S" "$S-wt" "$S-spec" "$S-lock" "$S-checks"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 expect_fail() { if "$@" >/dev/null 2>&1; then fail "expected failure: $*"; fi; }
 
@@ -100,6 +100,56 @@ $T feature status F-001 accepted >/dev/null; grep -q "^accepted: " tickets/featu
 [ "$(grep -c '^| T-001' tickets/RUN.md)" -ge 3 ] || fail "concurrent logs"
 [ ! -f tickets/.lock ] || fail "lock released"
 
+# locked tests: ready records the spec commit; changing or deleting a locked test fails the gate
+L=$($T new "Locked" --owns src/lock/ --deliverable src/lock/ | head -1)
+git branch "spec/$L" integration; expect_fail $T ready "$L"            # an empty spec branch locks nothing
+git worktree add -q "$S-spec" "spec/$L"; mkdir -p "$S-spec/src/lock"
+echo 'expect 1' > "$S-spec/src/lock/a.js"; echo 'expect 2' > "$S-spec/src/lock/b.js"
+(cd "$S-spec" && git add -A && git commit -qm "$L: failing tests")
+$T ready "$L" | grep -q "tests locked at" || fail "ready locks the tests"
+grep -q "^spec_commit: $(git rev-parse "spec/$L")" "tickets/$L/rd.md" || fail "spec commit recorded"
+$T status "$L" running >/dev/null
+git worktree add -q -b "ticket/$L" "$S-lock" "spec/$L"
+inlock() { (cd "$S-lock" && git add src && git commit -qm "$L: $1"); }
+gate_out() { (cd "$S-lock" && $T gate "$L" 2>&1) || true; }
+echo code > "$S-lock/src/lock/code.js"; inlock code
+gate_out | grep -q "RESULT: PASS" || fail "untouched locked tests pass"
+echo 'expect anything' > "$S-lock/src/lock/a.js"; inlock weaken
+o=$(gate_out); [[ $o == *"changed or removed: src/lock/a.js"*"RESULT: FAIL"* ]] || fail "edited locked test: $o"
+git branch -f moved "ticket/$L"; git -C "$S-spec" reset -q --hard moved   # moving spec/<id> does not move the lock
+gate_out | grep -q "RESULT: FAIL" || fail "the lock holds when the spec branch moves"
+$T status "$L" blocked --why "test changed by decision" >/dev/null; $T ready "$L" >/dev/null; $T status "$L" running >/dev/null
+gate_out | grep -q "RESULT: PASS" || fail "ready again re-locks the tests"
+rm "$S-lock/src/lock/b.js"; inlock delete
+gate_out | grep -q "changed or removed: src/lock/b.js" || fail "deleted locked test"
+sed -i.bak '/^spec_commit:/d' "tickets/$L/rd.md"; rm "tickets/$L/rd.md.bak"
+gate_out | grep -q "not locked" || fail "an unlocked spec branch fails the gate"
+
+# checks.sh: type errors and go vet errors fail it (stub tools, so neither has to be installed)
+C="$S-checks"; mkdir -p "$C/bin" "$C/repo"; CHECKS="$HERE/plugins/factory/skills/ticket-router/templates/checks.sh"
+stub() { printf '#!/bin/sh\n%s\n' "$2" > "$C/bin/$1"; chmod +x "$C/bin/$1"; }
+run_checks() { (cd "$C/repo" && PATH="$C/bin:$PATH" bash "$CHECKS"); }
+stub ruff 'exit 0'; stub pytest 'exit 0'; stub mypy 'exit 1'
+(cd "$C/repo" && git init -q -b main . && printf '[project]\nname = "x"\n' > pyproject.toml)
+run_checks >/dev/null || fail "mypy is left out when the project does not configure it"
+printf '[tool.mypy]\nstrict = true\n' >> "$C/repo/pyproject.toml"
+expect_fail run_checks
+stub mypy 'exit 0'; run_checks >/dev/null || fail "clean types pass"
+echo 'module x' > "$C/repo/go.mod"; stub go '[ "$1" != vet ]'; expect_fail run_checks
+stub go 'exit 0'; run_checks >/dev/null || fail "clean go passes"
+
+# the pull request check judges by the base branch's checks.sh, not the pull request's
+W="$HERE/plugins/factory/skills/ticket-router/templates/github/checks.yml"
+sed -n '/name: Run tickets\/checks.sh/,$p' "$W" | sed '1,2d; s/^          //' > "$C/pr.sh"; grep -q FACTORY_BRANCH "$C/pr.sh" || fail "pull request step found"
+P="$C/pr"; git init -q -b main "$P"; cd "$P"; git config user.email t@t; git config user.name t
+mkdir tickets; echo 'exit 1' > tickets/checks.sh; git add -A; git commit -qm base; git update-ref refs/remotes/origin/main HEAD
+echo 'exit 0' > tickets/checks.sh; git commit -qam "weaken the check"
+pr_check() { GITHUB_BASE_REF=main RUNNER_TEMP="$C" bash -e "$C/pr.sh"; }
+expect_fail pr_check
+git update-ref refs/remotes/origin/main HEAD; pr_check >/dev/null || fail "pull request check passes"
+git rm -q tickets/checks.sh; git commit -qm none; git update-ref refs/remotes/origin/main HEAD; expect_fail pr_check
+cd "$S"
+
 # guard
 ev() { printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"%s","tool_input":{"command":"%s"}}' "$S" "$1" "$2"; }
 for c in 'git push origin main' 'git -C . push origin main' 'echo hi && git push -f origin feat' 'git push origin -d feat' 'rm -rf /tmp/x' 'kubectl -n ns apply -f x' 'gh api --method DELETE repos/x'; do
@@ -115,4 +165,4 @@ ev mcp__playwright__browser_navigate '' | $G 2>/dev/null || fail "mcp allowed on
 printf '{"hook_event_name":"TaskCompleted","cwd":"%s","task_subject":"T-003 rework"}' "$S" | $G 2>/dev/null && fail "task without verdict should not close"
 printf '{"hook_event_name":"TaskCompleted","cwd":"%s","task_subject":"T-001"}' "$S" | $G 2>/dev/null || fail "task with verdict closes"
 
-echo "ok: lifecycle, verdicts, votes, scoring, rework, bench, lock, guard"
+echo "ok: lifecycle, verdicts, votes, scoring, rework, bench, lock, locked tests, checks.sh, pull request check, guard"
