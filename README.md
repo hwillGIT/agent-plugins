@@ -1,6 +1,6 @@
 # agent-plugins
 
-Claude Code plugins by Hubert Williams, installed from this repository as a marketplace. One plugin so far.
+Claude Code plugins by Hubert Williams, installed from this repository as a marketplace. Two plugins: **factory** and **session-manager**.
 
 ## factory
 
@@ -23,6 +23,26 @@ An autonomous ticket pipeline. You say what to build; the intake writes the feat
 
 What never happens without a person: a push to `main`, a deploy, a migration, deleting data, money, posting outside the repository, changing permissions. A hook enforces it in any repository that has `tickets/CONFIG.md`.
 
+## session-manager
+
+Long sessions lose quality as their context fills. This plugin measures every session and, past a limit, interrupts it:
+
+1. Claude is told to stop at a safe point and write a handoff file: goal, what is done and how it was checked, decisions, state of the files, and the exact next action. If it keeps working anyway, its work tools are refused until the handoff exists.
+2. The next session starts by itself in the background, in the same folder, under a name taken from the work. You get the `claude attach` line that opens it.
+3. The old session refuses new prompts and points to the new one. Start a message with `continue here` to carry on in it anyway.
+
+Where a session cannot be started from a hook (Claude Code on the web, or a failed start), you get the name and the full text to paste into a new session. To hand over early, type `/session-manager:handoff` or `handoff now`.
+
+Installed at user scope it covers every Claude Code session on that machine. Headless runs (`claude -p`, the Agent SDK) and subagents are left alone. After five sessions in a row start one another, a person starts the next. Turn it off for one launch with `SESSION_MANAGER=off claude`.
+
+The limit is a judgement call, not a measured cliff. Change it in `~/.claude-handoffs/config.json`; these are the defaults:
+
+```json
+{ "handoff_at_tokens": 120000, "handoff_at_percent": 60, "min_work_tokens": 40000, "grace_tokens": 25000, "snooze_tokens": 50000, "auto_start": true, "max_auto_chain": 5 }
+```
+
+The handoff comes at whichever of the first two is reached first, but never before the session has used `min_work_tokens` beyond what it started with. Handoff files stay in `~/.claude-handoffs/` until you delete them. Needs `python3`, and Claude Code 2.1.345 or later for the percentage limit.
+
 ## Install
 
 On any Mac or Linux machine with Claude Code, one line:
@@ -36,6 +56,7 @@ Or by hand, on any machine including Windows:
 ```
 claude plugin marketplace add hwillGIT/agent-plugins
 claude plugin install factory@hwillgit
+claude plugin install session-manager@hwillgit
 ```
 
 Or inside Claude Code: `/plugin marketplace add hwillGIT/agent-plugins`, then `/plugin install factory@hwillgit`. Updates arrive with `claude plugin update factory@hwillgit`.
@@ -66,6 +87,10 @@ plugins/factory/
   agents/                            router, intake, worker, panelist, arbiter, watchdog, checker, reviewer, merger, summarizer, reproducer, lens, scorer, improver
   skills/ticket-router/templates/scorers/   the three judges; templates/github/factory.yml the automations
   hooks/hooks.json + scripts/guard.py   the never-automated list and the MCP allowlist, enforced
+plugins/session-manager/
+  hooks/hooks.json + scripts/session_manager.py   measures, interrupts, starts the next session (standard library)
+  skills/handoff/SKILL.md            the same handoff, asked for by hand
+tests/test_session_manager.py        its regression test
 tests/test_tickets.sh                the factory's own regression test (CI runs it)
 ```
 

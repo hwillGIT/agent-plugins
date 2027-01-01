@@ -21,8 +21,11 @@ jobs:
       - name: Validate the plugin and the marketplace
         run: |
           claude plugin validate ./plugins/factory
+          claude plugin validate ./plugins/session-manager
           claude plugin validate .
       - name: Lifecycle test of tickets.py and guard.py
         run: |
           git config --global user.email ci@example.com && git config --global user.name ci
           bash tests/test_tickets.sh
+      - name: Test of session_manager.py
+        run: python3 tests/test_session_manager.py

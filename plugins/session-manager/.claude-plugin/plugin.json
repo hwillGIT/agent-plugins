@@ -1,0 +1,10 @@
+{
+  "name": "session-manager",
+  "displayName": "Session Manager",
+  "version": "1.0.0",
+  "description": "Watches how full each session's context is. Past the limit it interrupts the work, has Claude write a handoff, starts the next session under a fitting name, and closes the old one to new work. Where it cannot start a session, it gives you the text to paste.",
+  "author": { "name": "Hubert Williams", "url": "https://github.com/hwillGIT" },
+  "repository": "https://github.com/hwillGIT/agent-plugins",
+  "license": "MIT",
+  "keywords": ["context", "handoff", "sessions", "hooks"]
+}

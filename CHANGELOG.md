@@ -1,5 +1,9 @@
 # Changelog
 
+## session-manager 1.0.0 — 2026-12-24
+
+New plugin. Hooks measure each session's context, interrupt it past a limit, have Claude write a checked handoff file, start the next session under a fitting name (or give the text to paste), and close the old session to new prompts.
+
 ## 3.1.0 — 2026-11-10
 
 Measurement and automation, from the *Software Factories: An Infrastructure Approach* deck and Warp's factory examples.
