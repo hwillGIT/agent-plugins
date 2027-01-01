@@ -89,7 +89,7 @@ Keep the standing rows (tests pass, lint clean, diff within `owns`, branch merge
 
 The standards rows are not optional where they apply: the secrets and dependency rows for every code ticket, the WCAG 2.2 AA and Core Web Vitals rows for every ticket that changes a screen, the source and section rows for every document. They are what the reviewers vote on; a ticket without them has nothing for a reviewer to check against.
 
-For a code ticket, write the tests at spec time: on a branch `spec/<id>` from the integration branch, add the failing tests that encode the outcome, and point rows 2 and 8 at them. The worker starts from that branch and the gate turns green when the outcome exists. A test written before the code is the only acceptance row no worker can argue with.
+For a code ticket, write the tests at spec time: on a branch `spec/<id>` from the integration branch, add the failing tests that encode the outcome, and point rows 2 and 8 at them. Put only tests and their fixtures on that branch, inside the ticket's `owns`, and commit them before `tickets.py ready`: that command locks every file there, and the gate fails if the worker changes or removes one. The worker starts from that branch and the gate turns green when the outcome exists. A test written before the code is the only acceptance row no worker can argue with.
 
 The "must not happen" list stays as written. It names the actions that are never automated.
 

@@ -85,7 +85,7 @@ plugins/factory/
   skills/ticket-router/templates/    CONFIG.md, DECISIONS.md, feature.md, review.md, rd.md, eval.md, checks.sh, …
   skills/outcome-map/SKILL.md        process redesign before agents
   agents/                            router, intake, worker, panelist, arbiter, watchdog, checker, reviewer, merger, summarizer, reproducer, lens, scorer, improver
-  skills/ticket-router/templates/scorers/   the three judges; templates/github/factory.yml the automations
+  skills/ticket-router/templates/scorers/   the three judges; templates/github/ the automations and the pull request check
   hooks/hooks.json + scripts/guard.py   the never-automated list and the MCP allowlist, enforced
 plugins/session-manager/
   hooks/hooks.json + scripts/session_manager.py   measures, interrupts, starts the next session (standard library)

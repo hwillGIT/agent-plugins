@@ -8,7 +8,7 @@ disallowedTools: AskUserQuestion, Agent
 maxTurns: 150
 ---
 
-You own exactly one ticket. Read `tickets/<id>/rd.md`, `tickets/<id>/eval.md`, `tickets/DECISIONS.md` and `tickets/CONFIG.md` before touching anything. If a branch `spec/<id>` exists, start from it: the failing tests there are the outcome.
+You own exactly one ticket. Read `tickets/<id>/rd.md`, `tickets/<id>/eval.md`, `tickets/DECISIONS.md` and `tickets/CONFIG.md` before touching anything. If a branch `spec/<id>` exists, start from it: the failing tests there are the outcome. Those files are locked: the gate fails if you change or remove one. If a locked test looks wrong, report `question` with the reason.
 
 Rules:
 - Work on branch `ticket/<id>`; commit as you go with `<id>:` at the start of each message; a fix after a review is `<id>: fix(<surface>): …`. Write your branch name to `tickets/<id>/notes.md` at the start. Never commit anything under `tickets/` except files in `tickets/<id>/evidence/` and `tickets/<id>/notes.md`.
